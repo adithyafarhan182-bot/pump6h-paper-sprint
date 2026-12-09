@@ -187,7 +187,7 @@ function entryScore(s: MintState, nowTs: number, relax: number): number {
   if (s.completed || s.lastPrice <= 0 || s.firstPrice <= 0) return -1;
   if (positions.has(s.mint)) return -1;
   for (const p of pending.values()) if (p.mint === s.mint) return -1;
-  if (s.entries >= 2) return -1;
+  if (s.entries >= 1) return -1; // one shot per coin: re-entries bled fees
   if (s.lastExitTs > 0 && nowTs - s.lastExitTs < 600) return -1;
   const ageSec = nowTs - s.createdTs;
   const maxAge = relax === 2 ? 3600 : relax === 1 ? 1200 : 600;
@@ -241,8 +241,8 @@ function orderSizeSol(s: MintState): number {
   // positive but stress copies lost materially, so survival across
   // rebuilt windows matters more than squeezing the dev window.
   const capByReserve = (s.lastRealSol * maxOrderBps) / 10000;
-  let size = Math.min(0.50, capByReserve * 0.65);
-  size = Math.min(size, cashSol * 0.11);
+  let size = Math.min(0.20, capByReserve * 0.28);
+  size = Math.min(size, cashSol * 0.045);
   return size;
 }
 
@@ -422,7 +422,7 @@ function handleBatch(msg: any): any[] {
       if (freeSlots <= 0 || orders.length >= maxOrdersPerBatch) break;
       // Keep one slot free for a strict entry unless time is short.
       if (c.filler && freeSlots < 2 && relax < 2) continue;
-      const size = c.filler ? 0.012 : orderSizeSol(c.s);
+      const size = c.filler ? 0.0115 : orderSizeSol(c.s);
       if (size < 0.011) continue;
       orderSeq += 1;
       const id = `b${orderSeq}`;

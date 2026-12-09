@@ -30,7 +30,7 @@ events, marks, fills and the account, and answers each batch with `orders`.
   gains back more often than it added), a hard stop-loss, a trailing
   stop, flow-flip and time stops for coins that stall, and an exit
   before graduation.
-- **Guardrails.** At most two entries per coin with a cooldown. If
+- **Guardrails.** One entry per coin, never a re-entry. If
   distinct-coin round trips fall behind the pace needed for the 20-coin
   minimum inside the 6-hour window, eased-threshold candidates trade a
   minimum-size filler order (just over the 0.01 SOL round-trip bar) so
