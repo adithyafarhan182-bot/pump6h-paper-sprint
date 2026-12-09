@@ -194,22 +194,22 @@ function entryScore(s: MintState, nowTs: number, relax: number): number {
   if (ageSec < 0 || ageSec > maxAge) return -1; // young coins only
   if (nowTs - s.lastTs > 120) return -1; // must be trading right now
   const real = s.lastRealSol;
-  const minReal = relax === 2 ? 1.5 : relax === 1 ? 2.0 : 4.0;
+  const minReal = relax === 2 ? 1.5 : relax === 1 ? 2.0 : 3.0;
   if (real < minReal || real > 62) return -1; // skip dust and near-graduation
   const mult = s.lastPrice / s.firstPrice;
-  const maxMult = relax === 2 ? 4.0 : relax === 1 ? 3.0 : 2.6;
+  const maxMult = relax === 2 ? 4.0 : 3.0;
   if (mult < 1.12 || mult > maxMult) return -1; // proven lift, not exhausted
   if (s.totalTrades < 14 - relax * 3) return -1;
   if (s.creatorSoldSol > 1.5) return -1; // creator already dumping
 
   const f5 = flowSince(s, nowTs, 300);
   const f1 = flowSince(s, nowTs, 60);
-  const minBuyers = relax === 2 ? 4 : relax === 1 ? 5 : 7;
-  const minBuys = relax === 2 ? 6 : relax === 1 ? 7 : 11;
+  const minBuyers = relax === 2 ? 4 : relax === 1 ? 5 : 6;
+  const minBuys = relax === 2 ? 6 : relax === 1 ? 7 : 9;
   if (f5.buyers < minBuyers || f5.buys < minBuys) return -1;
   const net5 = f5.buySol - f5.sellSol;
-  if (net5 < (relax === 2 ? 0.35 : relax === 1 ? 0.7 : 1.0)) return -1;
-  const minRatio = relax === 2 ? 1.6 : relax === 1 ? 2.0 : 3.0;
+  if (net5 < (relax === 2 ? 0.35 : 0.7)) return -1;
+  const minRatio = relax === 2 ? 1.6 : relax === 1 ? 2.0 : 2.5;
   if (f5.sellSol > 0 && f5.buySol / f5.sellSol < minRatio) return -1;
   if (f1.buys < 2) return -1; // still alive this minute
   if (f1.sellSol > f1.buySol * 1.2 + 0.2) return -1; // not rolling over
@@ -217,9 +217,9 @@ function entryScore(s: MintState, nowTs: number, relax: number): number {
   // buying the top of a one-minute spike was the single biggest leak in
   // offline replay, so the last-minute move is capped hard.
   const mom5 = f5.priceThen > 0 ? s.lastPrice / f5.priceThen : 1;
-  if (mom5 < (relax === 0 ? 1.08 : 1.05)) return -1;
+  if (mom5 < 1.05) return -1;
   const mom1 = f1.priceThen > 0 ? s.lastPrice / f1.priceThen : 1;
-  const maxMom1 = relax === 2 ? 1.45 : relax === 1 ? 1.25 : 1.06;
+  const maxMom1 = relax === 2 ? 1.45 : relax === 1 ? 1.25 : 1.08;
   if (mom1 > maxMom1) return -1;
   if (f5.biggestSell > 2.5) return -1; // a whale is exiting
 
@@ -241,8 +241,8 @@ function orderSizeSol(s: MintState): number {
   // positive but stress copies lost materially, so survival across
   // rebuilt windows matters more than squeezing the dev window.
   const capByReserve = (s.lastRealSol * maxOrderBps) / 10000;
-  let size = Math.min(0.42, capByReserve * 0.55);
-  size = Math.min(size, cashSol * 0.09);
+  let size = Math.min(0.50, capByReserve * 0.65);
+  size = Math.min(size, cashSol * 0.11);
   return size;
 }
 
@@ -258,10 +258,10 @@ function exitReason(
   const heldSec = nowTs - pos.entryTs;
   if (s.completed) return "complete";
   if (s.lastRealSol > 76) return "near-graduation";
-  if (rel <= 0.85) return "stop-loss";
-  if (peakRel >= 1.18 && price <= pos.peakPrice * 0.90) return "trailing";
-  if (peakRel >= 1.10 && price <= pos.peakPrice * 0.82) return "trailing-tight";
-  if (heldSec > (pos.filler ? 900 : 1800) && rel < 1.06) return "time-stop";
+  if (rel <= 0.83) return "stop-loss";
+  if (peakRel >= 1.25 && price <= pos.peakPrice * 0.88) return "trailing";
+  if (peakRel >= 1.12 && price <= pos.peakPrice * 0.80) return "trailing-tight";
+  if (heldSec > (pos.filler ? 900 : 2400) && rel < 1.06) return "time-stop";
   if (heldSec > 7200) return "max-hold";
   if (heldSec > 180 && nowTs - s.lastTs > 900) return "dead";
   const f2 = flowSince(s, nowTs, 120);
@@ -377,10 +377,10 @@ function handleBatch(msg: any): any[] {
     if (!s || !h || h.tokens <= 0n) continue;
     let sellTokens = 0n;
     const rel = pos.entryPrice > 0 ? s.lastPrice / pos.entryPrice : 1;
-    // Bank a +24% leg outright: holding for doubles gave the gains
+    // Bank a +30% leg outright: holding for doubles gave the gains
     // back more often than it added, especially on rebuilt windows.
     // Trailing/stop rules govern the rest.
-    if (rel >= 1.24) {
+    if (rel >= 1.30) {
       sellTokens = h.tokens;
     } else if (exitReason(s, pos, nowTs)) {
       sellTokens = h.tokens;

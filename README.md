@@ -18,7 +18,7 @@ events, marks, fills and the account, and answers each batch with `orders`.
 
 - **Selection.** Only young bonding-curve coins (under ~10 minutes old)
   with broad, net-positive buy pressure: many distinct buyers in the last
-  five minutes, buy SOL at least 3x sell SOL, price already lifted off
+  five minutes, buy SOL at least 2.5x sell SOL, price already lifted off
   its launch level but not exhausted, no creator dump and no whale exit
   in the recent flow — and never chasing a vertical last minute, which
   offline replay showed was the single biggest leak.
@@ -26,7 +26,7 @@ events, marks, fills and the account, and answers each batch with `orders`.
   (about half of it, and under a tenth of cash): stress copies of the
   dev window punished full-size orders, so survival across rebuilt
   windows beats squeezing one window.
-- **Exits.** A +24% take-profit banked outright (holding for doubles gave
+- **Exits.** A +30% take-profit banked outright (holding for doubles gave
   gains back more often than it added), a hard stop-loss, a trailing
   stop, flow-flip and time stops for coins that stall, and an exit
   before graduation.
