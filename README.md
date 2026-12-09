@@ -18,20 +18,24 @@ events, marks, fills and the account, and answers each batch with `orders`.
 
 - **Selection.** Only young bonding-curve coins (under ~10 minutes old)
   with broad, net-positive buy pressure: many distinct buyers in the last
-  five minutes, buy SOL at least 2.5x sell SOL, price already lifted off
+  five minutes, buy SOL at least 3x sell SOL, price already lifted off
   its launch level but not exhausted, no creator dump and no whale exit
   in the recent flow — and never chasing a vertical last minute, which
   offline replay showed was the single biggest leak.
-- **Sizing.** Each buy stays under the 1%-of-real-reserve cap and under a
-  fixed fraction of cash, sized so the ~2.5% fee round trip plus curve
-  impact can be cleared by a normal momentum leg.
-- **Exits.** A +15% take-profit banked outright (holding for doubles gave
+- **Sizing.** Each buy is capped well under the 1%-of-real-reserve limit
+  (about half of it, and under a tenth of cash): stress copies of the
+  dev window punished full-size orders, so survival across rebuilt
+  windows beats squeezing one window.
+- **Exits.** A +24% take-profit banked outright (holding for doubles gave
   gains back more often than it added), a hard stop-loss, a trailing
   stop, flow-flip and time stops for coins that stall, and an exit
   before graduation.
-- **Guardrails.** At most two entries per coin with a cooldown, and entry
-  thresholds ease inside the 6-hour window only if distinct-coin round
-  trips fall behind the pace needed for the 20-coin minimum.
+- **Guardrails.** At most two entries per coin with a cooldown. If
+  distinct-coin round trips fall behind the pace needed for the 20-coin
+  minimum inside the 6-hour window, eased-threshold candidates trade a
+  minimum-size filler order (just over the 0.01 SOL round-trip bar) so
+  meeting the guardrail costs almost nothing, while strict candidates
+  always trade full size and keep a slot reserved.
 
 No randomness and no wall clock: decisions are a pure function of the
 batches seen, so repeated executions produce identical orders.

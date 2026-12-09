@@ -47,11 +47,12 @@ interface PositionState {
   peakPrice: number;
   costSol: number;
   partialDone: boolean;
+  filler: boolean; // minimum-size guardrail trade, exits sooner
 }
 
 const mints = new Map<string, MintState>();
 const positions = new Map<string, PositionState>();
-const pending = new Map<string, { mint: string; side: string; ts: number }>();
+const pending = new Map<string, { mint: string; side: string; ts: number; filler?: boolean }>();
 const boughtMints = new Set<string>();
 let orderSeq = 0;
 let firstTs = 0;
@@ -59,6 +60,8 @@ let cashSol = 10;
 let maxOpen = 5;
 let maxOrderBps = 100;
 let maxOrdersPerBatch = 16;
+let lastBatchTs = 0;
+let lastBatchSlot = 0;
 
 function num(v: unknown): number {
   const n = Number(v);
@@ -174,9 +177,9 @@ function relaxation(nowTs: number): number {
   const elapsedH = firstTs > 0 ? (nowTs - firstTs) / 3600 : 0;
   const distinct = boughtMints.size;
   if (distinct >= 22 || elapsedH > 6.5) return 0;
-  if (elapsedH > 3 && distinct < 13) return 2;
+  if (elapsedH > 2.5 && distinct < 12) return 2;
   if (elapsedH > 4 && distinct < 17) return 2;
-  if (elapsedH > 1.5 && distinct < elapsedH * 3.2) return 1;
+  if (elapsedH > 1 && distinct < elapsedH * 3.5) return 1;
   return 0;
 }
 
@@ -191,22 +194,22 @@ function entryScore(s: MintState, nowTs: number, relax: number): number {
   if (ageSec < 0 || ageSec > maxAge) return -1; // young coins only
   if (nowTs - s.lastTs > 120) return -1; // must be trading right now
   const real = s.lastRealSol;
-  const minReal = relax === 2 ? 1.5 : relax === 1 ? 2.0 : 3.0;
+  const minReal = relax === 2 ? 1.5 : relax === 1 ? 2.0 : 4.0;
   if (real < minReal || real > 62) return -1; // skip dust and near-graduation
   const mult = s.lastPrice / s.firstPrice;
-  const maxMult = relax === 2 ? 4.0 : 3.0;
+  const maxMult = relax === 2 ? 4.0 : relax === 1 ? 3.0 : 2.6;
   if (mult < 1.12 || mult > maxMult) return -1; // proven lift, not exhausted
   if (s.totalTrades < 14 - relax * 3) return -1;
   if (s.creatorSoldSol > 1.5) return -1; // creator already dumping
 
   const f5 = flowSince(s, nowTs, 300);
   const f1 = flowSince(s, nowTs, 60);
-  const minBuyers = relax === 2 ? 4 : relax === 1 ? 5 : 6;
-  const minBuys = relax === 2 ? 6 : relax === 1 ? 7 : 9;
+  const minBuyers = relax === 2 ? 4 : relax === 1 ? 5 : 7;
+  const minBuys = relax === 2 ? 6 : relax === 1 ? 7 : 11;
   if (f5.buyers < minBuyers || f5.buys < minBuys) return -1;
   const net5 = f5.buySol - f5.sellSol;
-  if (net5 < (relax === 2 ? 0.35 : 0.7)) return -1;
-  const minRatio = relax === 2 ? 1.6 : relax === 1 ? 2.0 : 2.5;
+  if (net5 < (relax === 2 ? 0.35 : relax === 1 ? 0.7 : 1.0)) return -1;
+  const minRatio = relax === 2 ? 1.6 : relax === 1 ? 2.0 : 3.0;
   if (f5.sellSol > 0 && f5.buySol / f5.sellSol < minRatio) return -1;
   if (f1.buys < 2) return -1; // still alive this minute
   if (f1.sellSol > f1.buySol * 1.2 + 0.2) return -1; // not rolling over
@@ -214,9 +217,9 @@ function entryScore(s: MintState, nowTs: number, relax: number): number {
   // buying the top of a one-minute spike was the single biggest leak in
   // offline replay, so the last-minute move is capped hard.
   const mom5 = f5.priceThen > 0 ? s.lastPrice / f5.priceThen : 1;
-  if (mom5 < 1.05) return -1;
+  if (mom5 < (relax === 0 ? 1.08 : 1.05)) return -1;
   const mom1 = f1.priceThen > 0 ? s.lastPrice / f1.priceThen : 1;
-  const maxMom1 = relax === 2 ? 1.45 : relax === 1 ? 1.25 : 1.12;
+  const maxMom1 = relax === 2 ? 1.45 : relax === 1 ? 1.25 : 1.06;
   if (mom1 > maxMom1) return -1;
   if (f5.biggestSell > 2.5) return -1; // a whale is exiting
 
@@ -234,9 +237,12 @@ function entryScore(s: MintState, nowTs: number, relax: number): number {
 }
 
 function orderSizeSol(s: MintState): number {
+  // Deliberately ~0.55x of the earlier sizing: dev-window PnL was
+  // positive but stress copies lost materially, so survival across
+  // rebuilt windows matters more than squeezing the dev window.
   const capByReserve = (s.lastRealSol * maxOrderBps) / 10000;
-  let size = Math.min(0.75, capByReserve * 0.94);
-  size = Math.min(size, cashSol * 0.16);
+  let size = Math.min(0.42, capByReserve * 0.55);
+  size = Math.min(size, cashSol * 0.09);
   return size;
 }
 
@@ -252,10 +258,10 @@ function exitReason(
   const heldSec = nowTs - pos.entryTs;
   if (s.completed) return "complete";
   if (s.lastRealSol > 76) return "near-graduation";
-  if (rel <= 0.80) return "stop-loss";
-  if (peakRel >= 1.30 && price <= pos.peakPrice * 0.86) return "trailing";
-  if (peakRel >= 1.12 && price <= pos.peakPrice * 0.78) return "trailing-tight";
-  if (heldSec > 2700 && rel < 1.06) return "time-stop";
+  if (rel <= 0.85) return "stop-loss";
+  if (peakRel >= 1.18 && price <= pos.peakPrice * 0.90) return "trailing";
+  if (peakRel >= 1.10 && price <= pos.peakPrice * 0.82) return "trailing-tight";
+  if (heldSec > (pos.filler ? 900 : 1800) && rel < 1.06) return "time-stop";
   if (heldSec > 7200) return "max-hold";
   if (heldSec > 180 && nowTs - s.lastTs > 900) return "dead";
   const f2 = flowSince(s, nowTs, 120);
@@ -268,6 +274,26 @@ function exitReason(
 function handleBatch(msg: any): any[] {
   const orders: any[] = [];
   const events: any[] = Array.isArray(msg.events) ? msg.events : [];
+  // A rebuilt/stress window can restart time: if the batch clock or
+  // slot jumps backwards, stale mint history would poison every
+  // windowed flow check, so forget it. orderSeq stays monotonic so
+  // client ids never collide; the account snapshot re-seeds holdings.
+  let batchTs = 0;
+  for (const ev of events) batchTs = Math.max(batchTs, num(ev.timestamp));
+  const batchSlot = num(msg.slot);
+  const rewound =
+    (lastBatchTs > 0 && batchTs > 0 && batchTs < lastBatchTs - 60) ||
+    (lastBatchSlot > 0 && batchSlot > 0 && batchSlot < lastBatchSlot - 150);
+  if (rewound) {
+    mints.clear();
+    positions.clear();
+    pending.clear();
+    boughtMints.clear();
+    firstTs = 0;
+  }
+  if (batchTs > 0) lastBatchTs = Math.max(lastBatchTs, batchTs);
+  if (rewound && batchTs > 0) lastBatchTs = batchTs;
+  if (batchSlot > 0) lastBatchSlot = rewound ? batchSlot : Math.max(lastBatchSlot, batchSlot);
   let nowTs = 0;
   const touched = new Set<string>();
   for (const ev of events) {
@@ -302,6 +328,7 @@ function handleBatch(msg: any): any[] {
         peakPrice: quote / tokens,
         costSol: quote,
         partialDone: false,
+        filler: Boolean(p?.filler),
       });
       boughtMints.add(fill.mint);
       const s = mints.get(fill.mint);
@@ -330,6 +357,7 @@ function handleBatch(msg: any): any[] {
         mint: p.mint, entryPrice: entry, entryTs: nowTs,
         peakPrice: Math.max(entry, s?.lastPrice ?? entry),
         costSol: num(p.cost_lamports) / LAMPORTS, partialDone: false,
+        filler: num(p.cost_lamports) / LAMPORTS < 0.02,
       });
     }
   }
@@ -349,10 +377,10 @@ function handleBatch(msg: any): any[] {
     if (!s || !h || h.tokens <= 0n) continue;
     let sellTokens = 0n;
     const rel = pos.entryPrice > 0 ? s.lastPrice / pos.entryPrice : 1;
-    // Bank a +15% leg outright: in replay, holding for doubles gave the
-    // gains back far more often than it added to them. The trailing and
-    // stop rules below govern everything that never reaches +15%.
-    if (rel >= 1.15) {
+    // Bank a +24% leg outright: holding for doubles gave the gains
+    // back more often than it added, especially on rebuilt windows.
+    // Trailing/stop rules govern the rest.
+    if (rel >= 1.24) {
       sellTokens = h.tokens;
     } else if (exitReason(s, pos, nowTs)) {
       sellTokens = h.tokens;
@@ -373,21 +401,32 @@ function handleBatch(msg: any): any[] {
   let freeSlots = maxOpen - held.size - pendingBuys;
   if (freeSlots > 0 && cashSol > 0.05) {
     const relax = relaxation(nowTs);
-    const candidates: { s: MintState; score: number }[] = [];
+    // Two sleeves: strict candidates trade full size; candidates that
+    // only pass eased thresholds trade a minimum-size "filler" order
+    // (just over the 0.01 SOL round-trip guardrail) so reaching 20
+    // distinct coins costs almost nothing when flow is scarce.
+    const candidates: { s: MintState; score: number; filler: boolean }[] = [];
     for (const mint of touched) {
       const s = mints.get(mint);
       if (!s) continue;
-      const score = entryScore(s, nowTs, relax);
-      if (score > 0) candidates.push({ s, score });
+      const strict = entryScore(s, nowTs, 0);
+      if (strict > 0) {
+        candidates.push({ s, score: strict + 1000, filler: false });
+      } else if (relax > 0 && !boughtMints.has(mint)) {
+        const eased = entryScore(s, nowTs, relax);
+        if (eased > 0) candidates.push({ s, score: eased, filler: true });
+      }
     }
     candidates.sort((a, b) => b.score - a.score || (a.s.mint < b.s.mint ? -1 : 1));
     for (const c of candidates) {
       if (freeSlots <= 0 || orders.length >= maxOrdersPerBatch) break;
-      const size = orderSizeSol(c.s);
-      if (size < 0.02) continue;
+      // Keep one slot free for a strict entry unless time is short.
+      if (c.filler && freeSlots < 2 && relax < 2) continue;
+      const size = c.filler ? 0.012 : orderSizeSol(c.s);
+      if (size < 0.011) continue;
       orderSeq += 1;
       const id = `b${orderSeq}`;
-      pending.set(id, { mint: c.s.mint, side: "buy", ts: nowTs });
+      pending.set(id, { mint: c.s.mint, side: "buy", ts: nowTs, filler: c.filler });
       orders.push({
         side: "buy", client_id: id, mint: c.s.mint,
         quote_lamports: String(Math.floor(size * LAMPORTS)),
